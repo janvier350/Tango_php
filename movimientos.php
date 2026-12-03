@@ -97,12 +97,17 @@ $f_hasta  = $_GET['f_hasta']  ?? '';
 $f_estado = $_GET['f_estado'] ?? 'A';
 $f_tipo   = $_GET['f_tipo']   ?? '';
 $f_texto  = $_GET['f_texto']  ?? '';
+// Filtro por secuencia por caja (desde-hasta). Es un numero de presentacion,
+// no una columna, por eso se resuelve con el mapa de secuencia.
+$f_sec_desde = (isset($_GET['sec_desde']) && $_GET['sec_desde'] !== '') ? max(1, intval($_GET['sec_desde'])) : null;
+$f_sec_hasta = (isset($_GET['sec_hasta']) && $_GET['sec_hasta'] !== '') ? max(1, intval($_GET['sec_hasta'])) : null;
+$hay_filtro_sec = ($f_sec_desde !== null || $f_sec_hasta !== null);
 
 // Aligerar la carga: en una visita fresca (sin filtros enviados) mostrar por
 // defecto solo los ultimos ~3 meses. Con "Ver todo" o vaciando "Desde" y
 // filtrando, se muestran todos los movimientos.
 $filtro_enviado = isset($_GET['f_estado']) || isset($_GET['f_desde']) || isset($_GET['f_hasta'])
-                  || isset($_GET['f_texto']) || isset($_GET['f_tipo']);
+                  || isset($_GET['f_texto']) || isset($_GET['f_tipo']) || $hay_filtro_sec;
 $limite_por_defecto = false;
 if (!$filtro_enviado && $f_desde === '') {
     $f_desde = date('Y-m-01', strtotime('-2 months'));
@@ -416,6 +421,13 @@ if (!$filtro_enviado && $f_desde === '') {
                         <input type="date" name="f_hasta" class="form-control form-control-sm" value="<?php echo htmlspecialchars($f_hasta); ?>">
                     </div>
                     <div class="col-md-2">
+                        <label class="form-label small fw-bold mb-1">Secuencia #</label>
+                        <div class="input-group input-group-sm">
+                            <input type="number" min="1" name="sec_desde" class="form-control" placeholder="desde" value="<?php echo htmlspecialchars($_GET['sec_desde'] ?? ''); ?>">
+                            <input type="number" min="1" name="sec_hasta" class="form-control" placeholder="hasta" value="<?php echo htmlspecialchars($_GET['sec_hasta'] ?? ''); ?>">
+                        </div>
+                    </div>
+                    <div class="col-md-2">
                         <label class="form-label small fw-bold mb-1">Estado</label>
                         <select name="f_estado" class="form-select form-select-sm">
                             <option value=""  <?php echo $f_estado===''  ? 'selected':'' ?>>Todos</option>
@@ -431,7 +443,7 @@ if (!$filtro_enviado && $f_desde === '') {
                             <option value="Egreso"  <?php echo $f_tipo==='Egreso'  ? 'selected':'' ?>>Egresos (-)</option>
                         </select>
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small fw-bold mb-1">Búsqueda</label>
                         <input type="text" name="f_texto" class="form-control form-control-sm" placeholder="Beneficiario, descripción, doc..." value="<?php echo htmlspecialchars($f_texto); ?>">
                     </div>
@@ -526,6 +538,22 @@ if (!$filtro_enviado && $f_desde === '') {
         $params[] = $like; $params[] = $like; $params[] = $like; $params[] = $like;
         $types .= "ssss";
     }
+    // Filtro por secuencia por caja (desde-hasta): traduce el rango de secuencia
+    // a los ids de movimiento usando el mapa de la caja (la secuencia no es columna).
+    $ids_sec_before = [];
+    if ($hay_filtro_sec) {
+        require_once 'secuencia.php';
+        $seqmap_f = mapa_secuencia_caja($conn, $id_oficina_activa);
+        $lo = $f_sec_desde ?? 1;
+        $hi = $f_sec_hasta ?? PHP_INT_MAX;
+        if ($lo > $hi) { $tmp = $lo; $lo = $hi; $hi = $tmp; }
+        $ids_sec = [];
+        foreach ($seqmap_f as $mid => $seq) {
+            if ($seq >= $lo && $seq <= $hi) $ids_sec[] = (int)$mid;
+            elseif ($seq < $lo)            $ids_sec_before[] = (int)$mid;
+        }
+        $sql_base .= " AND m.id IN (" . (empty($ids_sec) ? '0' : implode(',', $ids_sec)) . ")";
+    }
     $sql_base .= " ORDER BY m.fecha ASC, m.id ASC";
 
     $stmt_list = $conn->prepare($sql_base);
@@ -544,6 +572,17 @@ if (!$filtro_enviado && $f_desde === '') {
         $stmt_ini->execute();
         $saldo_acumulado = (float)($stmt_ini->get_result()->fetch_assoc()['s'] ?? 0);
         $stmt_ini->close();
+    }
+
+    // Con filtro de secuencia, el saldo inicial es el acumulado de la caja hasta
+    // la secuencia anterior al rango (saldo real al inicio del rango mostrado).
+    if ($hay_filtro_sec) {
+        $saldo_acumulado = 0.0;
+        if (!empty($ids_sec_before)) {
+            $qb = $conn->query("SELECT COALESCE(SUM(importe_recibido - importe_entregado),0) AS s
+                                FROM movimientos WHERE ESTADO = 'A' AND id IN (" . implode(',', $ids_sec_before) . ")");
+            $saldo_acumulado = (float)($qb->fetch_assoc()['s'] ?? 0);
+        }
     }
 
     require_once 'secuencia.php';
