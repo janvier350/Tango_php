@@ -41,13 +41,31 @@ if ($req_oficina > 0 && $puede_otras && $req_oficina !== $id_oficina_ses) {
 $meses_es = [1=>'ENERO',2=>'FEBRERO',3=>'MARZO',4=>'ABRIL',5=>'MAYO',6=>'JUNIO',
              7=>'JULIO',8=>'AGOSTO',9=>'SEPTIEMBRE',10=>'OCTUBRE',11=>'NOVIEMBRE',12=>'DICIEMBRE'];
 
-// --- Filtros de fecha: rango Desde/Hasta (prioridad) o mes/anio ---
+// --- Filtros: por secuencia (prioridad), o rango Desde/Hasta, o mes/anio ---
 $desde = isset($_GET['desde']) ? trim($_GET['desde']) : '';
 $hasta = isset($_GET['hasta']) ? trim($_GET['hasta']) : '';
 $re_fecha  = '/^\d{4}-\d{2}-\d{2}$/';
 $usar_rango = (preg_match($re_fecha, $desde) && preg_match($re_fecha, $hasta));
 
-if ($usar_rango) {
+// Filtro por secuencia por caja (numero de presentacion, no columna).
+$sec_desde = (isset($_GET['sec_desde']) && $_GET['sec_desde'] !== '') ? max(1, intval($_GET['sec_desde'])) : null;
+$sec_hasta = (isset($_GET['sec_hasta']) && $_GET['sec_hasta'] !== '') ? max(1, intval($_GET['sec_hasta'])) : null;
+$usar_sec  = ($sec_desde !== null || $sec_hasta !== null);
+$ids_sec = []; $ids_sec_before = [];
+
+if ($usar_sec) {
+    require_once 'secuencia.php';
+    $seqmap_r = mapa_secuencia_caja($conn, $id_oficina);
+    $lo = $sec_desde ?? 1; $hi = $sec_hasta ?? PHP_INT_MAX;
+    if ($lo > $hi) { $t = $lo; $lo = $hi; $hi = $t; }
+    foreach ($seqmap_r as $mid => $seq) {
+        if ($seq >= $lo && $seq <= $hi) $ids_sec[] = (int)$mid;
+        elseif ($seq < $lo)            $ids_sec_before[] = (int)$mid;
+    }
+    $usar_rango = false;
+    $etiqueta_periodo = 'SECUENCIA ' . ($sec_desde !== null ? ('#' . $lo) : 'INICIO')
+                      . ' AL ' . ($sec_hasta !== null ? ('#' . $hi) : 'FINAL');
+} elseif ($usar_rango) {
     if ($desde > $hasta) { $tmp = $desde; $desde = $hasta; $hasta = $tmp; }
     $etiqueta_periodo = 'DEL ' . date('d/m/Y', strtotime($desde)) . ' AL ' . date('d/m/Y', strtotime($hasta));
     $fecha_corte = $desde; // saldo inicial: movimientos anteriores a "desde"
@@ -60,16 +78,33 @@ if ($usar_rango) {
     $fecha_corte = sprintf('%04d-%02d-01', $anio, $mes);
 }
 
-// --- Saldo inicial: acumulado de movimientos activos ANTERIORES a la fecha de corte ---
-$stmt_ini = $conn->prepare("SELECT COALESCE(SUM(importe_recibido - importe_entregado),0) AS saldo_ini
-                            FROM movimientos
-                            WHERE ID_OFICINA = ? AND ESTADO <> 'I' AND fecha < ?");
-$stmt_ini->bind_param("is", $id_oficina, $fecha_corte);
-$stmt_ini->execute();
-$saldo_inicial = (float)($stmt_ini->get_result()->fetch_assoc()['saldo_ini'] ?? 0);
+// --- Saldo inicial: acumulado de movimientos activos antes del periodo/rango ---
+if ($usar_sec) {
+    $saldo_inicial = 0.0;
+    if (!empty($ids_sec_before)) {
+        $qb = $conn->query("SELECT COALESCE(SUM(importe_recibido - importe_entregado),0) AS s
+                            FROM movimientos WHERE ESTADO <> 'I' AND id IN (" . implode(',', $ids_sec_before) . ")");
+        $saldo_inicial = (float)($qb->fetch_assoc()['s'] ?? 0);
+    }
+} else {
+    $stmt_ini = $conn->prepare("SELECT COALESCE(SUM(importe_recibido - importe_entregado),0) AS saldo_ini
+                                FROM movimientos
+                                WHERE ID_OFICINA = ? AND ESTADO <> 'I' AND fecha < ?");
+    $stmt_ini->bind_param("is", $id_oficina, $fecha_corte);
+    $stmt_ini->execute();
+    $saldo_inicial = (float)($stmt_ini->get_result()->fetch_assoc()['saldo_ini'] ?? 0);
+}
 
 // --- Movimientos del periodo ---
-if ($usar_rango) {
+if ($usar_sec) {
+    $in = empty($ids_sec) ? '0' : implode(',', $ids_sec);
+    $stmt = $conn->prepare("SELECT m.*, r.REPOSICION AS cuenta
+                            FROM movimientos m
+                            LEFT JOIN CAT_REPOSICION r ON m.inf_fin = r.ID_REPOSICION
+                            WHERE m.ID_OFICINA = ? AND m.id IN ($in)
+                            ORDER BY m.fecha ASC, m.id ASC");
+    $stmt->bind_param("i", $id_oficina);
+} elseif ($usar_rango) {
     $stmt = $conn->prepare("SELECT m.*, r.REPOSICION AS cuenta
                             FROM movimientos m
                             LEFT JOIN CAT_REPOSICION r ON m.inf_fin = r.ID_REPOSICION
