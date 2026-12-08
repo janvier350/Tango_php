@@ -25,7 +25,8 @@ $faltante = $efectivo_real - $saldo_sistema;
     <link rel="stylesheet" href="estilos.css">
 </head>
 <body>
-    
+    <?php include 'navidad.php'; // decorado navideño (solo diciembre) ?>
+
   <?php
 // Aseg��rate de que la sesi��n est�� iniciada antes de usar $_SESSION
 // session_start(); // (si no est�� ya en tu c��digo)

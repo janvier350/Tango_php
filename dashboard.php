@@ -252,6 +252,7 @@ $json_egresos  = json_encode($data_egr_tend);
     </style>
 </head>
 <body class="bg-light">
+    <?php include 'navidad.php'; // decorado navideño (solo diciembre) ?>
     <?php include 'navbar.php'; ?>
 
     <div class="container py-4">
