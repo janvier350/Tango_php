@@ -8,7 +8,7 @@ if (intval(date('n')) === 12):
 ?>
 <style>
 .xmas-snow { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 9998; }
-.xmas-snow .flake { position: absolute; top: -6%; color: #fff; text-shadow: 0 0 4px rgba(0,0,0,.25);
+.xmas-snow .flake { position: absolute; top: -6%; color: #5b9bd5; text-shadow: 0 1px 2px rgba(40,80,120,.25);
     animation-name: xmas-fall; animation-timing-function: linear; animation-iteration-count: infinite; }
 @keyframes xmas-fall {
     0%   { transform: translateY(-10vh) translateX(0)    rotate(0deg); }
